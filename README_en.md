@@ -2,7 +2,7 @@
 
 Toolkit for running arm64 macOS apps and binaries on Intel Macs
 
-[English][en] | [한국어][ko]
+[English][en] | [한국어][ko] | [Download][releases]
 
 > This project is unstable because it has not been sufficiently tested yet.
 
@@ -93,5 +93,6 @@ MIT
 
 [en]: README_en.md
 [ko]: README.md
+[releases]: https://github.com/XwiGGwem/ReverseRosetta/releases
 [rebar]: https://github.com/OverlordDev/rebar
 [recask]: https://github.com/ChrisPachulski/recask
