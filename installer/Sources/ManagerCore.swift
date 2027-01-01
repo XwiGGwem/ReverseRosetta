@@ -181,7 +181,7 @@ final class ManagerCore {
         var byPath: [String: ScannedApp] = [:]
         for a in scanned { byPath[a.url.standardizedFileURL.path] = a }
         let selfPath = Bundle.main.bundleURL.standardizedFileURL.path
-        if selfPath == "/Applications/Apple Silicon Installer.app" || selfPath == "/Applications/Rebar.app" {
+        if selfPath == "/Applications/Reverse Rosetta.app" || selfPath == "/Applications/Apple Silicon Installer.app" || selfPath == "/Applications/Rebar.app" {
             scanned.removeAll { $0.url.standardizedFileURL.path == selfPath }
         }
         var rows: [ManagedAppRow] = []

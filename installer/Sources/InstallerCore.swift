@@ -316,7 +316,7 @@ final class InstallerCore {
     /// takes priority over wrapping an arm64-only app (for apps whose services/signature need a native build).
     private func nativeOverride(for bundleID: String) -> URL? {
         guard !bundleID.isEmpty, bundleID.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) != nil else { return nil }
-        // User support folder first, then the preset built into Apple Silicon Installer.app itself
+        // User support folder first, then the preset built into Reverse Rosetta.app itself
         // (so deleting Application Support/rebar/native-builds cannot re-break TailRemote-style apps).
         var dirs: [URL] = [nativeBuildsDirectory]
         if let res = Bundle.main.resourceURL { dirs.append(res.appendingPathComponent("native-builds", isDirectory: true)) }
