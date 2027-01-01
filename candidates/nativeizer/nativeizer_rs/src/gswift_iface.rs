@@ -9,6 +9,7 @@ use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -2799,18 +2800,40 @@ fn derive_one(name: &str, g: Option<&Node>, sdk: &str) -> DeriveRes {
 }
 
 pub fn derive(names: &[String], sdk: &str) -> BTreeMap<String, DeriveRes> {
+    if names.is_empty() {
+        return BTreeMap::new();
+    }
     let not_rt: Vec<String> = names
         .iter()
         .filter(|n| runtime_src(n).is_none())
         .cloned()
         .collect();
     let tr = trees(&not_rt);
-    let mut out = BTreeMap::new();
-    for n in names {
-        let r = derive_one(n, tr.get(n), sdk);
-        out.insert(n.clone(), r);
-    }
-    out
+    let available = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+    let jobs = std::env::var("NATIVEIZER_JOBS")
+        .ok()
+        .and_then(|s| s.parse::<usize>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or_else(|| available.min(JOBS))
+        .min(names.len());
+    let next = AtomicUsize::new(0);
+    let out = Mutex::new(BTreeMap::new());
+    std::thread::scope(|scope| {
+        for _ in 0..jobs {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                if i >= names.len() {
+                    break;
+                }
+                let n = &names[i];
+                let r = derive_one(n, tr.get(n), sdk);
+                out.lock().unwrap().insert(n.clone(), r);
+            });
+        }
+    });
+    out.into_inner().unwrap()
 }
 
 // ---------- toolchain / compile_ir ----------

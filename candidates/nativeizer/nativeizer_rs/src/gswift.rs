@@ -565,7 +565,16 @@ pub fn sigdb() -> SigDb {
         SigDb::default()
     };
     let corp = corpus();
-    if db.cache_id != corpus_id(&corp, &sdk) {
+    // Installer bundles ship swift_sigs.json built from the full repository corpus, including
+    // tests/swift, which is intentionally not part of the app bundle. At runtime corpus() sees
+    // only swift_corpus/, so comparing cache_id would discard the bundled 1,500+ signatures
+    // and recompile the corpus on every install. Keep the bundled database unless a developer
+    // checkout has the full corpus or an explicit rebuild was requested.
+    let force_rebuild = std::env::var_os("GDYLD_REBUILD_SIGS").is_some();
+    let has_dev_corpus = Path::new(&tests_swift_dir()).is_dir();
+    let runtime_matches = db.cache_id == corpus_id(&corp, &sdk);
+    let keep_bundled = !has_dev_corpus && !db.funcs.is_empty();
+    if force_rebuild || (!keep_bundled && !runtime_matches) {
         db = build_sigdb(&corp, &sdk, &sigdbp);
     }
     let der = read_derived(&sdk);
