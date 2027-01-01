@@ -80,7 +80,7 @@ The installer shows progress, an estimated time, and stage logs during installat
 - Intel Mac
 - macOS 13 or later
 - Xcode Command Line Tools
-- Rust, CMake, capstone 5.0.7, libclang
+- Rust (clang/libclang are provided by the Command Line Tools)
 
 ## Code references
 

@@ -80,7 +80,7 @@
 - Intel Mac
 - macOS 13 이상
 - Xcode Command Line Tools
-- Rust, CMake, capstone 5.0.7, libclang
+- Rust (clang/libclang are provided by the Command Line Tools)
 
 ## 코드 참고
 

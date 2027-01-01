@@ -101,3 +101,18 @@ tests/
 
 # Tool binaries
 tools/bin
+
+# Prebuilt nativeizer guest runtime libraries (required to build without LLVM/cmake)
+!candidates/nativeizer/guestrt/lib/
+!candidates/nativeizer/guestrt/lib/**
+# Vendored capstone dylib (required to build without Homebrew/Python capstone)
+!candidates/nativeizer/vendor/
+!candidates/nativeizer/vendor/**
+
+# Vendored minimal patched rebar source (build inputs only, no generated binaries)
+!rebar/
+!rebar/**
+rebar/rebar
+rebar/rebar-ios
+rebar/librebar_sec.dylib
+rebar/launcher/dist/
