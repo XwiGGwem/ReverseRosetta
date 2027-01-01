@@ -4,6 +4,8 @@ Toolkit for running arm64 macOS apps and binaries on Intel Macs
 
 [English][en] | [한국어][ko]
 
+> This project is unstable because it has not been sufficiently tested yet.
+
 ## Build
 
 ```bash

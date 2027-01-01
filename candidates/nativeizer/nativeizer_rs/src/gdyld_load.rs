@@ -1311,11 +1311,17 @@ pub fn load_images(
         let (rb, bd) = fixups(img);
         img.rebases = rb;
         img.binds = bd;
-        let mut fs: HashSet<u64> = if img.fstarts_lc.is_some() {
-            function_starts(img).into_iter().collect()
+        let lc_starts: Vec<u64> = if img.fstarts_lc.is_some() {
+            function_starts(img)
         } else {
-            HashSet::new()
+            Vec::new()
         };
+        let mut fs: HashSet<u64> = lc_starts.iter().copied().collect();
+        if !img.runtime && lc_starts.is_empty() {
+            for a in fallback_function_starts(img) {
+                fs.insert(a);
+            }
+        }
         for a in objc_stub_starts(img) {
             fs.insert(a);
         }
@@ -1932,6 +1938,162 @@ pub fn read_enc(b: &[u8], i: usize, enc: u8, here: u64) -> (u64, usize) {
         v
     };
     (v & MASK64, j)
+}
+
+pub fn eh_frame_function_ranges(img: &Image) -> Vec<(u64, u64)> {
+    let (addr, size, off) = match section(img, "__TEXT", "__eh_frame") {
+        Some(x) => x,
+        None => return Vec::new(),
+    };
+    let b = &img.data[off as usize..off as usize + size as usize];
+    let size = size as usize;
+    let mut i = 0usize;
+    let mut cies: HashMap<usize, u8> = HashMap::new();
+    let mut out = Vec::new();
+    while i + 4 <= size {
+        let ln = rd_u32(b, i) as usize;
+        if ln == 0 {
+            break;
+        }
+        if ln == 0xFFFFFFFF {
+            panic!("64-bit DWARF eh_frame record");
+        }
+        let start = i + 4;
+        let end = i + 4 + ln;
+        if end > size {
+            break;
+        }
+        let cid = rd_u32(b, start) as usize;
+        if cid == 0 {
+            let mut j = start + 5;
+            let aug = cstr(b, j);
+            j += aug.len() + 1;
+            let (_, nj) = macho::uleb(b, j).expect("uleb");
+            j = nj;
+            let (_, nj) = sleb(b, j);
+            j = nj;
+            if b[start + 4] == 1 {
+                j += 1;
+            } else {
+                let (_, nj) = macho::uleb(b, j).expect("uleb");
+                j = nj;
+            }
+            let mut fde_enc = 0u8;
+            if aug.starts_with('z') {
+                let (_alen, nj) = macho::uleb(b, j).expect("uleb");
+                j = nj;
+                for ch in aug[1..].chars() {
+                    if ch == 'P' {
+                        let (_, nj) = read_enc(b, j + 1, b[j] & 0x7F, addr + (j + 1) as u64);
+                        j = nj;
+                    } else if ch == 'L' {
+                        j += 1;
+                    } else if ch == 'R' {
+                        fde_enc = b[j];
+                        j += 1;
+                    } else if ch != 'S' {
+                        break;
+                    }
+                }
+            }
+            cies.insert(i, fde_enc);
+        } else if let Some(&fde_enc) = cies.get(&(start - cid)) {
+            let (pc, j) = read_enc(b, start + 4, fde_enc, addr + (start + 4) as u64);
+            let (len, _j) = read_enc(b, j, fde_enc & 0x0F, 0);
+            out.push((pc, pc.wrapping_add(len)));
+        }
+        i = end;
+    }
+    out
+}
+
+pub fn fallback_function_starts(img: &Image) -> Vec<u64> {
+    let code = code_sections(img);
+    let in_code = |a: u64| code.iter().any(|(addr, size, _)| *addr <= a && a < *addr + *size);
+    let fde = eh_frame_function_ranges(img);
+    let in_fde_interior = |a: u64| fde.iter().any(|(s, e)| *s < a && a < *e);
+    let mut out: HashSet<u64> = HashSet::new();
+    for (s, _e) in &fde {
+        out.insert(*s);
+    }
+    let mut add = |a: u64, out: &mut HashSet<u64>| {
+        if a % 4 == 0 && in_code(a) && !in_fde_interior(a) {
+            out.insert(a);
+        }
+    };
+    for a in crate::gdyld::relative_imps(img) {
+        add(a, &mut out);
+    }
+    for (_site, tgt) in &img.rebases {
+        add(*tgt, &mut out);
+    }
+    for e in img.exports.values() {
+        if e.kind == "regular" {
+            add(img.vm_base.wrapping_add(e.value), &mut out);
+        }
+    }
+    if let Some(off) = img.main_off {
+        add(img.vm_base.wrapping_add(off), &mut out);
+    }
+    for (addr, size, off) in &code {
+        let n = (*size / 4) as usize;
+        for i in 0..n {
+            let pc = *addr + 4 * i as u64;
+            let w = rd_u32(&img.data, *off as usize + 4 * i);
+            if w & 0xFC000000 == 0x94000000 {
+                let imm = w & 0x03FFFFFF;
+                let simm = if imm & 0x02000000 != 0 {
+                    imm as i64 - 0x04000000
+                } else {
+                    imm as i64
+                };
+                add(pc.wrapping_add((simm * 4) as i64 as u64), &mut out);
+            }
+        }
+        let start = *off as usize;
+        let end = start + *size as usize;
+        if end <= img.data.len() {
+            for (t, _e) in crate::recompile_cf::code_refs(*addr, &img.data[start..end]) {
+                add(t, &mut out);
+            }
+        }
+    }
+    let meta_sects = [
+        "__const",
+        "__constg_swiftt",
+        "__constg_objc",
+        "__swift5_typeref",
+        "__swift5_entry",
+        "__swift5_types",
+        "__swift5_proto",
+        "__swift5_protos",
+        "__objc_const",
+        "__objc_data",
+        "__objc_methlist",
+        "__data",
+    ];
+    for s in &img.sects {
+        if !meta_sects.contains(&s.name.as_str()) || s.size < 4 {
+            continue;
+        }
+        let off = s.off as usize;
+        let end = off + s.size as usize;
+        if end > img.data.len() {
+            continue;
+        }
+        let step = if s.name == "__swift5_typeref" { 1 } else { 4 };
+        let mut i = off;
+        while i + 4 <= end {
+            let delta = rd_i32(&img.data, i) as i64;
+            let field = s.addr.wrapping_add((i - off) as u64);
+            add(field.wrapping_add(delta as u64), &mut out);
+            i += step;
+        }
+    }
+    let mut v: Vec<u64> = out.into_iter().filter(|a| a % 4 == 0 && in_code(*a)).collect();
+    v.sort();
+    v.dedup();
+    v
 }
 
 pub fn eh_frame_lsdas(img: &Image) -> HashMap<u64, u64> {

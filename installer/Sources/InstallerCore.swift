@@ -68,6 +68,76 @@ final class InstallerCore {
         return (p.terminationStatus, String(decoding: od, as: UTF8.self), String(decoding: ed, as: UTF8.self))
     }
 
+    private func parseProgressLine(_ line: String) -> (Double, String)? {
+        let prefix = "[progress] "
+        guard line.hasPrefix(prefix) else { return nil }
+        let rest = line.dropFirst(prefix.count)
+        guard let bar = rest.firstIndex(of: "|"), let pct = Double(rest[..<bar]) else { return nil }
+        return (pct / 100.0, String(rest[rest.index(after: bar)...]))
+    }
+
+    private func runStreaming(_ executable: String, _ arguments: [String], environment extra: [String: String] = [:], onProgress: @escaping (Double, String) -> Void) throws -> (status: Int32, output: String, error: String) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: executable)
+        p.arguments = arguments
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:" + (env["PATH"] ?? "")
+        for (k, v) in extra { env[k] = v }
+        p.environment = env
+        let out = Pipe(), err = Pipe()
+        p.standardOutput = out
+        p.standardError = err
+        do {
+            try p.run()
+        } catch {
+            throw Failure.message("\(URL(fileURLWithPath: executable).lastPathComponent) 실행 실패: \(error.localizedDescription)")
+        }
+        let lock = NSLock()
+        var outLines: [String] = []
+        var errLines: [String] = []
+        let group = DispatchGroup()
+        func drain(_ fh: FileHandle, isErr: Bool) {
+            group.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                var buffer = Data()
+                while true {
+                    let data = fh.availableData
+                    if data.isEmpty { break }
+                    buffer.append(data)
+                    while let nl = buffer.firstIndex(of: 0x0A) {
+                        var lineData = buffer.subdata(in: 0..<nl)
+                        if lineData.last == 0x0D { lineData.removeLast() }
+                        buffer.removeSubrange(0...nl)
+                        let line = String(decoding: lineData, as: UTF8.self)
+                        if isErr, let prog = self.parseProgressLine(line) {
+                            onProgress(prog.0, prog.1)
+                        } else {
+                            lock.lock()
+                            if isErr { errLines.append(line) } else { outLines.append(line) }
+                            lock.unlock()
+                        }
+                    }
+                }
+                if !buffer.isEmpty {
+                    let line = String(decoding: buffer, as: UTF8.self)
+                    lock.lock()
+                    if isErr { errLines.append(line) } else { outLines.append(line) }
+                    lock.unlock()
+                }
+                group.leave()
+            }
+        }
+        drain(out.fileHandleForReading, isErr: false)
+        drain(err.fileHandleForReading, isErr: true)
+        p.waitUntilExit()
+        group.wait()
+        lock.lock()
+        let o = outLines.joined(separator: "\n")
+        let e = errLines.joined(separator: "\n")
+        lock.unlock()
+        return (p.terminationStatus, o, e)
+    }
+
     private func mainExecutable(of app: URL) throws -> URL {
         let info = app.appendingPathComponent("Contents/Info.plist")
         guard let data = try? Data(contentsOf: info),
@@ -144,7 +214,7 @@ final class InstallerCore {
         return (binary, env)
     }
 
-    private func translateToNative(_ sourceApp: URL, logger: Logger) throws -> (appURL: URL, cleanup: () -> Void) {
+    private func translateToNative(_ sourceApp: URL, progress: ((Double) -> Void)?, logger: @escaping Logger) throws -> (appURL: URL, cleanup: () -> Void) {
         let workRoot = fm.temporaryDirectory.appendingPathComponent("rr-nativeizer-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: workRoot, withIntermediateDirectories: true)
         let cleanup: () -> Void = { try? self.fm.removeItem(at: workRoot) }
@@ -162,9 +232,15 @@ final class InstallerCore {
             try fm.createDirectory(at: nzWork, withIntermediateDirectories: true)
             logger("네이티브 번역 시작: \(sourceApp.lastPathComponent)")
             let started = Date()
-            let r = try run(runtime.binary.path,
-                            ["translate", templateExe.path, nzWork.path, "--ui-guard-off", "--scan-bundle"],
-                            environment: runtime.environment)
+            var env = runtime.environment
+            env["NATIVEIZER_PROGRESS"] = "1"
+            let r = try runStreaming(runtime.binary.path,
+                                     ["translate", templateExe.path, nzWork.path, "--ui-guard-off", "--scan-bundle"],
+                                     environment: env,
+                                     onProgress: { fraction, message in
+                                         logger(message)
+                                         progress?(fraction)
+                                     })
             let outText = r.output.trimmingCharacters(in: .whitespacesAndNewlines)
             if r.status != 0 {
                 let detail = [r.error, outText].filter { !$0.isEmpty }.joined(separator: "\n")
@@ -209,6 +285,7 @@ final class InstallerCore {
                 throw Failure.message("번역 앱 서명 검증 실패: \((verify.output + verify.error).trimmingCharacters(in: .whitespacesAndNewlines))")
             }
             let elapsed = String(format: "%.1f", Date().timeIntervalSince(started))
+            progress?(1.0)
             logger("네이티브 번역 완료: \(outApp.lastPathComponent) \(elapsed)s")
             return (outApp, cleanup)
         } catch {
@@ -401,9 +478,17 @@ final class InstallerCore {
         logger("실행 엔진 준비: ~/Library/Application Support/rebar/engine (ABI 검증 완료)")
     }
 
-    func install(_ source: URL, logger: Logger, forceWrap: Bool = false, mode: TranslationMode = .live) throws -> InstallOutcome {
+    func install(_ source: URL, logger: @escaping Logger, forceWrap: Bool = false, mode: TranslationMode = .live, progress: ((Double) -> Void)? = nil) throws -> InstallOutcome {
+        var lastProgress = 0.0
+        func report(_ fraction: Double) {
+            let v = max(lastProgress, min(max(fraction, 0.0), 1.0))
+            lastProgress = v
+            progress?(v)
+        }
+        report(0.02)
         guard fm.fileExists(atPath: source.path) else { throw Failure.message("파일을 찾을 수 없습니다: \(source.path)") }
         let staged = try stageInput(source, logger: logger)
+        report(0.10)
         var cleanups: [() -> Void] = [staged.cleanup]
         defer { for c in cleanups.reversed() { c() } }
 
@@ -416,6 +501,7 @@ final class InstallerCore {
         var hasIntel = archs.contains("x86_64")
         var needsWrap = hasArm && !hasIntel
         logger("번역 방식: " + (mode == .native ? "네이티브 번역" : "실시간 번역"))
+        var translatedNative = false
 
         if mode == .native && (needsWrap || inputWrapped) {
             var handled = false
@@ -444,7 +530,9 @@ final class InstallerCore {
                 }
             }
             if !handled {
-                let translated = try translateToNative(app, logger: logger)
+                let translated = try translateToNative(app, progress: { f in report(0.12 + f * 0.60) }, logger: logger)
+                translatedNative = true
+                report(0.72)
                 cleanups.append(translated.cleanup)
                 app = translated.appURL.standardizedFileURL.resolvingSymlinksInPath()
                 info = bundleInfo(of: app)
@@ -480,6 +568,7 @@ final class InstallerCore {
         } else {
             logger("이미 설치 위치에 있음: \(dest.path)")
         }
+        report(translatedNative ? 0.82 : 0.55)
 
         // The user explicitly dragged the app into this installer: clear quarantine on the installed copy so it opens.
         _ = try? run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", dest.path])
@@ -487,6 +576,7 @@ final class InstallerCore {
         var wrapped = false
         if needsWrap {
             try stageEngine(logger: logger)
+            report(0.68)
             let wrapTool = engineDirectory.appendingPathComponent("tools/rebar-wrap")
             let engineRebar = engineDirectory.appendingPathComponent("rebar")
             let shim = engineDirectory.appendingPathComponent("tools/rebar_wrap_shim")
@@ -497,10 +587,12 @@ final class InstallerCore {
                 let detail = (r.error + r.output).trimmingCharacters(in: .whitespacesAndNewlines)
                 throw Failure.message("arm64 래핑 실패: \(detail)")
             }
+            report(0.84)
             let sealed = try run("/usr/bin/env", ["python3", "-I", wrapTool.path, "seal", dest.path], environment: env)
             if sealed.status != 0 {
                 logger("경고: 번들 서명을 갱신하지 못했습니다. \((sealed.error + sealed.output).trimmingCharacters(in: .whitespacesAndNewlines))")
             }
+            report(0.92)
             wrapped = true
             logger("더블클릭 실행 준비 완료: arm64 래핑, 번들 서명")
         }
@@ -509,12 +601,14 @@ final class InstallerCore {
         _ = try? run(lsregister, ["-f", dest.path])
         _ = try? run("/usr/bin/mdimport", ["-i", dest.path])
         _ = try? run("/usr/bin/killall", ["Dock"])
+        report(0.97)
         logger("Spotlight·앱 목록 등록 완료")
         let iso = ISO8601DateFormatter()
         InstallRegistry.shared.record(ManagedApp(bundleID: info.id, name: info.name, path: dest.path,
                                                  version: info.version, architecture: label, wrapped: wrapped,
                                                  source: source.lastPathComponent, installedAt: iso.string(from: Date())))
         logger("설치 기록 저장")
+        report(1.0)
         return InstallOutcome(installedApp: dest, wrapped: wrapped, architecture: label)
     }
 

@@ -535,6 +535,6 @@ mod tests {
 
     #[test]
     fn test_abi_sigs_count() {
-        assert_eq!(abi_sigs().len(), 119);
+        assert_eq!(abi_sigs().len(), 172);
     }
 }

@@ -38,6 +38,18 @@ pub fn here() -> &'static str {
 fn env_or(k: &str, d: &str) -> String {
     std::env::var(k).unwrap_or_else(|_| d.to_string())
 }
+fn progress_on() -> bool {
+    std::env::var_os("NATIVEIZER_PROGRESS").is_some()
+}
+fn progress(frac: f64, msg: &str) {
+    if progress_on() {
+        use std::io::Write;
+        let pct = (frac.clamp(0.0, 1.0) * 100.0).round() as i32;
+        let mut e = std::io::stderr().lock();
+        let _ = writeln!(e, "[progress] {}|{}", pct, msg);
+        let _ = e.flush();
+    }
+}
 pub fn nzcv_mode() -> String {
     env_or("GDYLD_NZCV", "nob")
 }
@@ -3433,13 +3445,31 @@ pub fn compile_all(
         }
     }
     let jobs = hdr::build_jobs();
+    let total_units = cmds.len().max(1);
+    let done_units = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let report_every = (total_units / 100).max(1);
+    progress(0.45, &format!("C 컴파일 시작: {}개", cmds.len()));
     let results: Vec<TimedOut> = parallel_map(&cmds, jobs, &|c: &Vec<String>| {
         let src = &c[c.len() - 3];
-        if src.ends_with(".c") || src.ends_with(".cc") || src.ends_with("_eh.cpp") {
+        let r = if src.ends_with(".c") || src.ends_with(".cc") || src.ends_with("_eh.cpp") {
             cached_compile(c)
         } else {
             run_timed(c)
+        };
+        if progress_on() {
+            let d = done_units.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            if total_units <= 40 || d <= 5 || d == total_units || d % report_every == 0 {
+                let nm = Path::new(src)
+                    .file_name()
+                    .map(|x| x.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                progress(
+                    0.45 + 0.48 * (d as f64) / (total_units as f64),
+                    &format!("컴파일 {}/{}: {}", d, total_units, nm),
+                );
+            }
         }
+        r
     });
     let stats: Vec<(String, f64, u64)> = cmds
         .iter()
@@ -3486,12 +3516,14 @@ pub fn compile_all(
         .unwrap_or_default();
     let j = serde_json::json!({"host": host_cmd, "link": lk});
     std::fs::write(Path::new(out_dir).join("host_link_cmds.json"), pyjson::dumps_sorted(&j)).ok();
+    progress(0.94, "실행 파일 링크 중");
     let r = run_timed(&lk);
     let mut stats2 = stats;
     stats2.push(("link".into(), r.secs, r.rss));
     if r.code != 0 {
         return (format!("linker exited {}: {}", r.code, r.stderr), stats2);
     }
+    progress(0.99, "링크 완료");
     (String::new(), stats2)
 }
 
@@ -3569,6 +3601,7 @@ pub fn translate(
 ) -> TranslateResult {
     std::fs::create_dir_all(out_dir).ok();
     check_outputs(out_dir);
+    progress(0.01, "바이너리 분석 중");
     let t0 = Instant::now();
     let host_names: HashSet<String> = host_extra.keys().cloned().collect();
     let mut images = load::load_images(exe_path, &host_names, extra_dylibs);
@@ -3578,6 +3611,16 @@ pub fn translate(
     let host_files = images[0].host_files.clone();
     let v8 = v8_libs(&host_files);
     let (flats, mut host_binds, mut report) = load::link(&mut images);
+    for (k, img) in images.iter().enumerate() {
+        let nm = Path::new(&img.path)
+            .file_name()
+            .map(|x| x.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        progress(
+            0.03 + 0.02 * (k as f64) / (images.len().max(1) as f64),
+            &format!("이미지 {}/{}: {}", k + 1, images.len(), nm),
+        );
+    }
     let setjmp_set: HashSet<&str> = ["_setjmp", "__setjmp", "_sigsetjmp"].into_iter().collect();
     if host_binds
         .iter()
@@ -3663,6 +3706,7 @@ pub fn translate(
         extra.insert(n.clone(), v.clone());
     }
     let (mut hdrs, mut link_flags) = hdr::framework_headers(sdk, &hdr::host_libs(&images), &extra);
+    progress(0.06, "심볼 분석 중");
     let imported_simd: HashSet<String> = names
         .iter()
         .map(|n| n.1[1.min(n.1.len())..].to_string())
@@ -3728,7 +3772,9 @@ pub fn translate(
     }
     let protos = if !v8.is_empty() { Some(&allp) } else { None };
     let bare_names: Vec<String> = names.iter().map(|n| n.1.clone()).collect();
+    progress(0.13, "Swift 브리지 분석 중");
     report.extend(gswift::augment(&images, &bare_names, sdk));
+    progress(0.14, "Swift 브리지 분석 완료");
     let lib_paths: HashMap<String, String> = extra
         .iter()
         .map(|(k, (_h, p))| (k.clone(), p.clone()))
@@ -3797,8 +3843,10 @@ pub fn translate(
             declared_special.insert(k[1..].to_string());
         }
     }
+    progress(0.16, "Swift 브리지 준비 중");
     let (sw_flags, sw_report) =
         gswift::prepare(&images, &names, out_dir, sdk, &declared_special, &weak);
+    progress(0.20, "Swift 브리지 준비 완료");
     link_flags.extend(sw_flags);
     report.extend(sw_report);
     let order = load::init_order(&images);
@@ -3824,11 +3872,23 @@ pub fn translate(
         .iter()
         .map(|img| host_gots_of(img, &host_binds))
         .collect();
-    let lifts: Vec<LiftImageResult> = images
-        .iter()
-        .enumerate()
-        .map(|(k, img)| lift_image(img, k, out_dir, &hg[k]))
-        .collect();
+    let mut lifts: Vec<LiftImageResult> = Vec::with_capacity(images.len());
+    let nimg = images.len().max(1);
+    for (k, img) in images.iter().enumerate() {
+        let nm = Path::new(&img.path)
+            .file_name()
+            .map(|x| x.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        progress(
+            0.22 + 0.18 * (k as f64) / (nimg as f64),
+            &format!("함수 번역 중 {}/{}: {}", k + 1, nimg, nm),
+        );
+        lifts.push(lift_image(img, k, out_dir, &hg[k]));
+        progress(
+            0.22 + 0.18 * ((k + 1) as f64) / (nimg as f64),
+            &format!("함수 번역 완료 {}/{}: {}", k + 1, nimg, nm),
+        );
+    }
     let lstats = "{'jobs': 1}".to_string();
     report.push(format!(
         "lift: {:.0} s, {}",
@@ -4126,6 +4186,7 @@ pub fn translate(
             link_host_file(out_dir, rel, &p);
         }
     }
+    progress(0.44, "C 코드 컴파일 준비 중");
     let t1 = Instant::now();
     let host_flags: Option<Vec<String>> = if !v8.is_empty() {
         Some(v8_host_flags(sdk, &gen.to_string_lossy()))
