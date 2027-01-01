@@ -1,0 +1,24 @@
+extern "C" int __cxa_atexit(void (*)(void *), void *, void *);
+extern "C" { id objc_retain(id); void objc_release(id); id objc_autorelease(id); id objc_retainAutorelease(id);
+id objc_retainAutoreleasedReturnValue(id); id objc_autoreleaseReturnValue(id); id objc_retainAutoreleaseReturnValue(id);
+id objc_unsafeClaimAutoreleasedReturnValue(id); id objc_claimAutoreleasedReturnValue(id); void objc_storeStrong(id*, id);
+id objc_alloc(Class); id objc_alloc_init(Class); id objc_allocWithZone(Class); id objc_opt_new(Class); id objc_opt_self(id);
+Class objc_opt_class(id); BOOL objc_opt_isKindOfClass(id, Class); BOOL objc_opt_respondsToSelector(id, SEL);
+void* objc_autoreleasePoolPush(void); void objc_autoreleasePoolPop(void*); id objc_retainBlock(id);
+id objc_getProperty(id, SEL, ptrdiff_t, BOOL); void objc_setProperty(id, SEL, ptrdiff_t, id, BOOL, signed char);
+void objc_setProperty_atomic(id, SEL, id, ptrdiff_t); void objc_setProperty_nonatomic(id, SEL, id, ptrdiff_t);
+void objc_setProperty_atomic_copy(id, SEL, id, ptrdiff_t); void objc_setProperty_nonatomic_copy(id, SEL, id, ptrdiff_t);
+void objc_copyStruct(void*, const void*, ptrdiff_t, BOOL, BOOL); id objc_initWeak(id*, id); id objc_storeWeak(id*, id);
+id objc_loadWeakRetained(id*); id objc_loadWeak(id*); void objc_destroyWeak(id*); void objc_copyWeak(id*, id*);
+void objc_moveWeak(id*, id*); int __ulock_wait(uint32_t, void*, uint64_t, uint32_t); int __ulock_wake(uint32_t, void*, uint64_t);
+void* __memcpy_chk(void*, const void*, size_t, size_t); void* __memmove_chk(void*, const void*, size_t, size_t);
+void* __memset_chk(void*, int, size_t, size_t); char* __strcpy_chk(char*, const char*, size_t);
+char* __stpcpy_chk(char*, const char*, size_t); char* __strcat_chk(char*, const char*, size_t);
+char* __strncpy_chk(char*, const char*, size_t, size_t); char* __stpncpy_chk(char*, const char*, size_t, size_t);
+char* __strncat_chk(char*, const char*, size_t, size_t); size_t __strlcpy_chk(char*, const char*, size_t, size_t);
+size_t __strlcat_chk(char*, const char*, size_t, size_t);
+void* voucher_adopt(void*); bool _availability_version_check(uint32_t, const void*);
+int CGSMainConnectionID(void); int CGSSetWindowBackgroundBlurRadius(int, int, int);
+int TCCAccessPreflight(const void*, const void*); void TCCAccessRequest(const void*, const void*, void (^)(unsigned char));
+bool MRMediaRemoteSendCommand(uint32_t, const void*); int csr_check(int);
+int _AXUIElementGetWindow(void*, uint32_t*); void* _AXUIElementCreateWithRemoteToken(void*); int _AXUIElementGetActualPid(void*, int*); }

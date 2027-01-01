@@ -1,0 +1,103 @@
+# Disk images
+*.dmg
+*.dmg.zip
+
+# Build artifacts
+build
+dist
+
+# Local-only docs and helper scripts
+AGENTS.md
+AGENT_GUIDE.md
+HANDOFF_GEMINI.md
+INSTALLED_APPS.md
+continue.md
+sync-ssd.sh
+build.sh
+verify.sh
+register-app.sh
+release.sh
+tools/
+installer/native-builds/
+
+# nativeizer: upload only files needed to build and run
+candidates/*
+!candidates/nativeizer/
+candidates/nativeizer/*
+!candidates/nativeizer/LICENSE
+!candidates/nativeizer/THIRD_PARTY_NOTICES.md
+!candidates/nativeizer/guestrt/
+candidates/nativeizer/guestrt/*
+!candidates/nativeizer/guestrt/build.sh
+candidates/nativeizer/guestrt/lib/
+candidates/nativeizer/guestrt/src/
+candidates/nativeizer/guestrt/build/
+candidates/nativeizer/guestrt/out/
+candidates/nativeizer/guestrt/probe/
+candidates/nativeizer/guestrt/BUILD.md
+candidates/nativeizer/guestrt/census_rt.py
+candidates/nativeizer/guestrt/verify_layout.py
+!candidates/nativeizer/sbt/
+candidates/nativeizer/sbt/*
+!candidates/nativeizer/sbt/gbridge.hpp
+!candidates/nativeizer/sbt/gbridge_abi.hpp
+!candidates/nativeizer/sbt/gbridge_main.hpp
+!candidates/nativeizer/sbt/gbridge_specials.hpp
+!candidates/nativeizer/sbt/gobjc.hpp
+!candidates/nativeizer/sbt/gobjc_abi.hpp
+!candidates/nativeizer/sbt/gswift.hpp
+!candidates/nativeizer/sbt/gvarargs.h
+!candidates/nativeizer/sbt/swift_sigs.json
+!candidates/nativeizer/sbt/swift_corpus/
+candidates/nativeizer/sbt/swift_corpus/*
+!candidates/nativeizer/sbt/swift_corpus/runtime_abi.swift
+!candidates/nativeizer/sbt/swift_corpus/runtime_abi_onone.swift
+!candidates/nativeizer/sbt/swift_corpus/runtime_shims.swift
+candidates/nativeizer/sbt/build/
+candidates/nativeizer/sbt/__pycache__/
+!candidates/nativeizer/nativeizer_rs/
+candidates/nativeizer/nativeizer_rs/target/
+candidates/nativeizer/tests/
+candidates/nativeizer/sbtenv/
+candidates/nativeizer/**/__pycache__/
+candidates/nativeizer/**/build/
+
+# MacOS system files
+.DS_Store
+
+# SHA checksums
+*.sha256
+
+# Temporary and cache files
+*.tmp
+*.cache
+*~
+
+# Environment variables
+*.env
+*.env.*
+*.key
+*.pem
+*.pfx
+*.enc
+*.wallet
+*.pass
+*.apikey
+*secret*
+*credentials*
+
+# Xcode derived data and intermediates
+*.xcworkspace
+*.xcodeproj
+
+# Knowledge graph
+graphify-out
+
+# Test directory
+tests/
+
+# macOS application bundles
+*.app
+
+# Tool binaries
+tools/bin
