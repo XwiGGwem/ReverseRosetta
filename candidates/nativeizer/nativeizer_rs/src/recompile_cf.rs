@@ -1223,6 +1223,16 @@ pub fn page_uses(page: u64, d: u32, w: &[u32]) -> HashSet<(u64, u64)> {
 }
 
 pub fn code_refs(addr: u64, raw: &[u8]) -> HashSet<(u64, u64)> {
+    code_refs_inner(addr, raw, true)
+}
+
+pub fn code_refs_adrp(addr: u64, raw: &[u8]) -> HashSet<(u64, u64)> {
+    // Fallback function starts only trust adrp/add page references: self-relative adr
+    // constants can point at data words that coincide with instruction addresses.
+    code_refs_inner(addr, raw, false)
+}
+
+fn code_refs_inner(addr: u64, raw: &[u8], include_adr: bool) -> HashSet<(u64, u64)> {
     let n = raw.len() / 4;
     let mut w: Vec<u32> = Vec::with_capacity(n);
     for i in 0..n {
@@ -1243,7 +1253,7 @@ pub fn code_refs(addr: u64, raw: &[u8]) -> HashSet<(u64, u64)> {
     };
     let mut out = HashSet::new();
     for (i, &x) in w.iter().enumerate() {
-        if (x & 0x9F000000) == 0x10000000 {
+        if include_adr && (x & 0x9F000000) == 0x10000000 {
             let imm = sx(((x >> 5) & 0x7FFFF) << 2 | (x >> 29) & 3);
             let t = (addr as i64 + 4 * i as i64 + imm) as u64;
             out.insert((t, t + 1));

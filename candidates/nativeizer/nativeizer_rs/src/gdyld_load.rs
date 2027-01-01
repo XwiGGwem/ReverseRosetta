@@ -2053,7 +2053,7 @@ pub fn fallback_function_starts(img: &Image) -> Vec<u64> {
         let start = *off as usize;
         let end = start + *size as usize;
         if end <= img.data.len() {
-            for (t, _e) in crate::recompile_cf::code_refs(*addr, &img.data[start..end]) {
+            for (t, _e) in crate::recompile_cf::code_refs_adrp(*addr, &img.data[start..end]) {
                 add(t, &mut out);
             }
         }
@@ -2069,9 +2069,9 @@ pub fn fallback_function_starts(img: &Image) -> Vec<u64> {
         "__swift5_protos",
         "__objc_const",
         "__objc_data",
-        "__objc_methlist",
         "__data",
     ];
+    let noreturn_stubs = crate::gdyld::noreturn_stubs(img);
     for s in &img.sects {
         if !meta_sects.contains(&s.name.as_str()) || s.size < 4 {
             continue;
@@ -2086,7 +2086,31 @@ pub fn fallback_function_starts(img: &Image) -> Vec<u64> {
         while i + 4 <= end {
             let delta = rd_i32(&img.data, i) as i64;
             let field = s.addr.wrapping_add((i - off) as u64);
-            add(field.wrapping_add(delta as u64), &mut out);
+            let tgt = field.wrapping_add(delta as u64);
+            // A metadata offset that lands right after a returning call is a continuation inside
+            // that function, not a function entry; splitting there would drop the fallthrough path.
+            let mut continuation = false;
+            if tgt % 4 == 0 && in_code(tgt) && !in_fde_interior(tgt) && tgt >= 4 && in_code(tgt - 4) {
+                let pi = vm_index(img, tgt - 4);
+                if pi + 4 <= img.data.len() {
+                    let pw = rd_u32(&img.data, pi);
+                    if pw & 0xFC000000 == 0x94000000 {
+                        let imm = pw & 0x03FFFFFF;
+                        let simm = if imm & 0x02000000 != 0 {
+                            imm as i64 - 0x04000000
+                        } else {
+                            imm as i64
+                        };
+                        let bt = (tgt - 4).wrapping_add((simm * 4) as i64 as u64);
+                        if !noreturn_stubs.contains(&bt) {
+                            continuation = true;
+                        }
+                    }
+                }
+            }
+            if !continuation {
+                add(tgt, &mut out);
+            }
             i += step;
         }
     }
