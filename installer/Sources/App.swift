@@ -26,6 +26,9 @@ enum Palette {
     static let warn = dynamic("warn", light: hexColor(0xb45309), dark: hexColor(0xe0a458))
     static let bad = dynamic("bad", light: hexColor(0xdc2626), dark: hexColor(0xe5484d))
     static let accent = dynamic("accent", light: hexColor(0x1d4ed8), dark: hexColor(0x6ea8ff))
+    static let track = dynamic("track", light: hexColor(0xe8ebf0), dark: hexColor(0x1b1e24))
+    static let segment = dynamic("segment", light: hexColor(0xffffff), dark: hexColor(0x3a3d44))
+    static let danger = dynamic("danger", light: hexColor(0xb91c1c), dark: hexColor(0xc92a2f))
 }
 
 // MARK: - Shared helpers
@@ -115,7 +118,6 @@ final class LineView: NSView {
 
 final class ModeButton: NSButton {
     var selectedMode = false { didSet { needsDisplay = true } }
-    var drawsSeparator = false { didSet { needsDisplay = true } }
 
     init(title: String, target: AnyObject?, action: Selector?) {
         super.init(frame: .zero)
@@ -130,15 +132,10 @@ final class ModeButton: NSButton {
 
     override func draw(_ dirtyRect: NSRect) {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            (selectedMode ? Palette.raised : Palette.card).setFill()
-            bounds.fill()
             if selectedMode {
-                Palette.accent.setFill()
-                NSRect(x: 0, y: 0, width: bounds.width, height: 2).fill()
-            }
-            if drawsSeparator {
-                Palette.hairline.setFill()
-                NSRect(x: bounds.width - 1, y: 0, width: 1, height: bounds.height).fill()
+                let pill = bounds.insetBy(dx: 2, dy: 2)
+                Palette.segment.setFill()
+                NSBezierPath(roundedRect: pill, xRadius: 8, yRadius: 8).fill()
             }
             let para = NSMutableParagraphStyle()
             para.alignment = .center
@@ -154,6 +151,73 @@ final class ModeButton: NSButton {
         }
     }
     override var isHighlighted: Bool { didSet { needsDisplay = true } }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+}
+
+final class ModeSwitchView: NSView {
+    var onSelect: ((Int) -> Void)?
+    private let buttons: [ModeButton]
+    var selectedIndex = 0 {
+        didSet {
+            for (i, b) in buttons.enumerated() { b.selectedMode = i == selectedIndex }
+        }
+    }
+    var switchEnabled = true {
+        didSet { for b in buttons { b.isEnabled = switchEnabled } }
+    }
+
+    init(titles: [String]) {
+        buttons = titles.enumerated().map { i, title in
+            let b = ModeButton(title: title, target: nil, action: nil)
+            b.tag = i
+            return b
+        }
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        let stack = NSStackView(views: buttons)
+        stack.orientation = .horizontal
+        stack.distribution = .fillEqually
+        stack.spacing = 0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        for b in buttons {
+            b.target = self
+            b.action = #selector(clicked(_:))
+        }
+        selectedIndex = 0
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func clicked(_ sender: ModeButton) {
+        guard switchEnabled else { return }
+        selectedIndex = sender.tag
+        onSelect?(selectedIndex)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let outer = bounds.insetBy(dx: 0.5, dy: 0.5)
+            let path = NSBezierPath(roundedRect: outer, xRadius: 10, yRadius: 10)
+            Palette.track.setFill()
+            path.fill()
+            Palette.hairline.setStroke()
+            path.lineWidth = 1
+            path.stroke()
+            if buttons.count > 1 {
+                Palette.hairline.setFill()
+                NSRect(x: bounds.midX - 0.5, y: 10, width: 1, height: bounds.height - 20).fill()
+            }
+        }
+    }
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
@@ -336,8 +400,7 @@ final class DropZoneView: NSView {
 final class InstallTab: NSView {
     private let core: InstallerCore
     private var dropZone: DropZoneView!
-    private var liveModeButton: ModeButton!
-    private var nativeModeButton: ModeButton!
+    private var modeSwitch: ModeSwitchView!
     private var statusLabel: NSTextField!
     private var logView: NSTextView!
     private var spinner: NSProgressIndicator!
@@ -355,18 +418,12 @@ final class InstallTab: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     private func build() {
-        liveModeButton = ModeButton(title: "실시간 번역", target: self, action: #selector(selectLive))
-        nativeModeButton = ModeButton(title: "네이티브 번역", target: self, action: #selector(selectNative))
-        liveModeButton.drawsSeparator = true
-        liveModeButton.selectedMode = true
-        let modeBar = NSStackView(views: [liveModeButton, nativeModeButton])
-        modeBar.orientation = .horizontal
-        modeBar.distribution = .fillEqually
-        modeBar.spacing = 0
-        modeBar.translatesAutoresizingMaskIntoConstraints = false
-        let modeRule = LineView()
-        addSubview(modeBar)
-        addSubview(modeRule)
+        modeSwitch = ModeSwitchView(titles: ["실시간 번역", "네이티브 번역"])
+        modeSwitch.onSelect = { [weak self] index in
+            guard let self, !self.busy else { return }
+            self.mode = index == 1 ? .native : .live
+        }
+        addSubview(modeSwitch)
 
         dropZone = DropZoneView(frame: .zero)
         dropZone.onDrop = { [weak self] urls in self?.install(urls) }
@@ -431,15 +488,11 @@ final class InstallTab: NSView {
         addSubview(logCard)
         addSubview(browseButton)
         NSLayoutConstraint.activate([
-            modeBar.topAnchor.constraint(equalTo: topAnchor),
-            modeBar.leadingAnchor.constraint(equalTo: leadingAnchor),
-            modeBar.trailingAnchor.constraint(equalTo: trailingAnchor),
-            modeBar.heightAnchor.constraint(equalToConstant: 48),
-            modeRule.topAnchor.constraint(equalTo: modeBar.bottomAnchor),
-            modeRule.leadingAnchor.constraint(equalTo: leadingAnchor),
-            modeRule.trailingAnchor.constraint(equalTo: trailingAnchor),
-            modeRule.heightAnchor.constraint(equalToConstant: 1),
-            dropZone.topAnchor.constraint(equalTo: modeRule.bottomAnchor, constant: 16),
+            modeSwitch.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            modeSwitch.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            modeSwitch.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            modeSwitch.heightAnchor.constraint(equalToConstant: 44),
+            dropZone.topAnchor.constraint(equalTo: modeSwitch.bottomAnchor, constant: 16),
             dropZone.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             dropZone.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             statusRow.topAnchor.constraint(equalTo: dropZone.bottomAnchor, constant: 12),
@@ -454,23 +507,6 @@ final class InstallTab: NSView {
             browseButton.widthAnchor.constraint(equalToConstant: 132),
             browseButton.heightAnchor.constraint(equalToConstant: 44),
         ])
-    }
-
-    @objc private func selectLive() {
-        guard !busy else { return }
-        mode = .live
-        syncMode()
-    }
-
-    @objc private func selectNative() {
-        guard !busy else { return }
-        mode = .native
-        syncMode()
-    }
-
-    private func syncMode() {
-        liveModeButton.selectedMode = mode == .live
-        nativeModeButton.selectedMode = mode == .native
     }
 
     @objc private func browse() {
@@ -535,8 +571,7 @@ final class InstallTab: NSView {
         statusLabel.textColor = color
         if busy { spinner.isHidden = false; spinner.startAnimation(nil) } else { spinner.stopAnimation(nil); spinner.isHidden = true }
         browseButton.isEnabled = !busy
-        liveModeButton.isEnabled = !busy
-        nativeModeButton.isEnabled = !busy
+        modeSwitch.switchEnabled = !busy
     }
 
     private func appendLog(_ line: String) {
@@ -593,35 +628,45 @@ final class ManagedCellView: NSTableCellView {
 
 final class AppCellView: NSTableCellView {
     let iconView = NSImageView()
-    let titleLabel = uiLabel("", size: 13, weight: .medium)
-    let detailLabel = uiLabel("", size: 12, color: Palette.textSecondary)
+    let titleLabel = uiLabel("", size: 13, weight: .semibold)
+    let detailLabel = uiLabel("", size: 11, color: Palette.textSecondary, monoDigits: true)
+    var selectedRow = false { didSet { needsDisplay = true } }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.imageScaling = .scaleProportionallyUpOrDown
-        addSubview(iconView); addSubview(titleLabel); addSubview(detailLabel)
+        addSubview(iconView)
+        addSubview(titleLabel)
+        addSubview(detailLabel)
         NSLayoutConstraint.activate([
-            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 24),
-            iconView.heightAnchor.constraint(equalToConstant: 24),
-            titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
-            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            iconView.widthAnchor.constraint(equalToConstant: 26),
+            iconView.heightAnchor.constraint(equalToConstant: 26),
+            titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 10),
+            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 7),
+            titleLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             detailLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 1),
-            detailLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            detailLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    override var backgroundStyle: NSView.BackgroundStyle {
-        didSet {
-            let selected = backgroundStyle == .emphasized || backgroundStyle == .lowered
-            titleLabel.textColor = selected ? .alternateSelectedControlTextColor : Palette.textPrimary
-            detailLabel.textColor = selected ? NSColor.alternateSelectedControlTextColor.withAlphaComponent(0.85) : Palette.textSecondary
+    override func draw(_ dirtyRect: NSRect) {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            guard selectedRow else { return }
+            let card = bounds.insetBy(dx: 4, dy: 2)
+            Palette.raised.setFill()
+            NSBezierPath(roundedRect: card, xRadius: 8, yRadius: 8).fill()
+            Palette.accent.setFill()
+            NSBezierPath(roundedRect: NSRect(x: 4, y: 8, width: 2, height: bounds.height - 16), xRadius: 1, yRadius: 1).fill()
         }
+    }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
     }
 }
 
@@ -629,33 +674,47 @@ final class LeftoverCellView: NSTableCellView {
     let checkbox = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     let titleLabel = uiLabel("", size: 12, weight: .medium)
     let detailLabel = uiLabel("", size: 11, color: Palette.textSecondary)
-    let sizeLabel = uiLabel("", size: 12, color: Palette.textSecondary, alignment: .right, monoDigits: true)
+    let sizeLabel = uiLabel("", size: 11, color: Palette.textMuted, alignment: .right, monoDigits: true)
     var index = 0
     var onToggle: ((Int, Bool) -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         checkbox.translatesAutoresizingMaskIntoConstraints = false
+        checkbox.controlSize = .small
         checkbox.target = self
         checkbox.action = #selector(toggled)
-        addSubview(checkbox); addSubview(titleLabel); addSubview(detailLabel); addSubview(sizeLabel)
+        addSubview(checkbox)
+        addSubview(titleLabel)
+        addSubview(detailLabel)
+        addSubview(sizeLabel)
         sizeLabel.setContentHuggingPriority(.required, for: .horizontal)
         sizeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         NSLayoutConstraint.activate([
             checkbox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             checkbox.centerYAnchor.constraint(equalTo: centerYAnchor),
-            titleLabel.leadingAnchor.constraint(equalTo: checkbox.trailingAnchor, constant: 4),
-            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 5),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: sizeLabel.leadingAnchor, constant: -12),
+            checkbox.widthAnchor.constraint(equalToConstant: 16),
+            checkbox.heightAnchor.constraint(equalToConstant: 16),
+            titleLabel.leadingAnchor.constraint(equalTo: checkbox.trailingAnchor, constant: 10),
+            titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: sizeLabel.leadingAnchor, constant: -10),
             detailLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 1),
+            detailLabel.trailingAnchor.constraint(lessThanOrEqualTo: sizeLabel.leadingAnchor, constant: -10),
             sizeLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             sizeLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            sizeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 60),
+            sizeLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 52),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            Palette.hairline.setFill()
+            NSRect(x: 12, y: 0, width: bounds.width - 24, height: 1).fill()
+        }
+    }
     @objc private func toggled() { onToggle?(index, checkbox.state == .on) }
 }
 
@@ -839,15 +898,17 @@ final class UninstallTab: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
     private let searchField = NSSearchField()
     private let appTable = NSTableView()
     private let iconView = NSImageView()
-    private let nameLabel = uiLabel("앱 선택", size: 18, weight: .semibold)
-    private let detailLabel = uiLabel("", size: 12, color: Palette.textSecondary, monoDigits: true)
+    private let nameLabel = uiLabel("앱 선택", size: 16, weight: .semibold)
+    private let detailLabel = uiLabel("", size: 11, color: Palette.textSecondary, monoDigits: true)
     private let pathLabel = uiLabel("", size: 11, color: Palette.textMuted)
-    private let statusLabel = uiLabel("", size: 12, color: Palette.textSecondary, wraps: true, lines: 2)
+    private let statusLabel = uiLabel("", size: 12, color: Palette.textSecondary, monoDigits: true)
     private let selectAllCheckbox = NSButton(checkboxWithTitle: "전체 선택", target: nil, action: nil)
     private let trashCheckbox = NSButton(checkboxWithTitle: "휴지통으로 이동", target: nil, action: nil)
     private let deleteButton = FilledButton(title: "앱 삭제", target: nil, action: nil)
     private let leftoverTable = NSTableView()
     private let logView = NSTextView()
+    private let leftoverEmptyLabel = uiLabel("앱 선택", size: 12, color: Palette.textMuted, alignment: .center)
+    private let logEmptyLabel = uiLabel("기록 없음", size: 11, color: Palette.textMuted, alignment: .center)
     private var allApps: [ScannedApp] = []
     private var filteredApps: [ScannedApp] = []
     private var currentApp: ScannedApp?
@@ -868,33 +929,33 @@ final class UninstallTab: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
     private func build() {
         searchField.placeholderString = "앱 검색"
         searchField.delegate = self
-        searchField.translatesAutoresizingMaskIntoConstraints = false
         searchField.target = self
         searchField.action = #selector(searchChanged)
+        searchField.translatesAutoresizingMaskIntoConstraints = false
 
-        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("app"))
-        col.resizingMask = .autoresizingMask
-        appTable.addTableColumn(col)
+        let appCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("app"))
+        appCol.resizingMask = .autoresizingMask
+        appTable.addTableColumn(appCol)
         styleTable(appTable)
         appTable.rowHeight = 48
+        appTable.selectionHighlightStyle = .none
         appTable.dataSource = self
         appTable.delegate = self
         appTable.tag = 1
-        appTable.target = self
-        appTable.doubleAction = nil
-        let leftScroll = makeScrollTable(appTable)
-        let leftCard = CardView()
-        leftCard.addSubview(leftScroll)
+        let appScroll = makeScrollTable(appTable)
+        let appCard = CardView()
+        appCard.addSubview(appScroll)
         NSLayoutConstraint.activate([
-            leftScroll.topAnchor.constraint(equalTo: leftCard.topAnchor, constant: 1),
-            leftScroll.leadingAnchor.constraint(equalTo: leftCard.leadingAnchor, constant: 1),
-            leftScroll.trailingAnchor.constraint(equalTo: leftCard.trailingAnchor, constant: -1),
-            leftScroll.bottomAnchor.constraint(equalTo: leftCard.bottomAnchor, constant: -1),
+            appScroll.topAnchor.constraint(equalTo: appCard.topAnchor, constant: 1),
+            appScroll.leadingAnchor.constraint(equalTo: appCard.leadingAnchor, constant: 1),
+            appScroll.trailingAnchor.constraint(equalTo: appCard.trailingAnchor, constant: -1),
+            appScroll.bottomAnchor.constraint(equalTo: appCard.bottomAnchor, constant: -1),
         ])
 
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.imageScaling = .scaleProportionallyUpOrDown
         iconView.contentTintColor = Palette.textMuted
+
         selectAllCheckbox.target = self
         selectAllCheckbox.action = #selector(toggleSelectAll)
         selectAllCheckbox.translatesAutoresizingMaskIntoConstraints = false
@@ -905,7 +966,7 @@ final class UninstallTab: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         lcol.resizingMask = .autoresizingMask
         leftoverTable.addTableColumn(lcol)
         styleTable(leftoverTable)
-        leftoverTable.rowHeight = 44
+        leftoverTable.rowHeight = 48
         leftoverTable.selectionHighlightStyle = .none
         leftoverTable.dataSource = self
         leftoverTable.delegate = self
@@ -913,11 +974,17 @@ final class UninstallTab: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         let leftoverScroll = makeScrollTable(leftoverTable)
         let leftoverCard = CardView()
         leftoverCard.addSubview(leftoverScroll)
+        leftoverEmptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        leftoverCard.addSubview(leftoverEmptyLabel)
         NSLayoutConstraint.activate([
             leftoverScroll.topAnchor.constraint(equalTo: leftoverCard.topAnchor, constant: 1),
             leftoverScroll.leadingAnchor.constraint(equalTo: leftoverCard.leadingAnchor, constant: 1),
             leftoverScroll.trailingAnchor.constraint(equalTo: leftoverCard.trailingAnchor, constant: -1),
             leftoverScroll.bottomAnchor.constraint(equalTo: leftoverCard.bottomAnchor, constant: -1),
+            leftoverEmptyLabel.centerXAnchor.constraint(equalTo: leftoverCard.centerXAnchor),
+            leftoverEmptyLabel.centerYAnchor.constraint(equalTo: leftoverCard.centerYAnchor),
+            leftoverEmptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: leftoverCard.leadingAnchor, constant: 16),
+            leftoverEmptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: leftoverCard.trailingAnchor, constant: -16),
         ])
 
         trashCheckbox.state = .on
@@ -925,13 +992,21 @@ final class UninstallTab: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         trashCheckbox.action = #selector(trashToggled)
         trashCheckbox.translatesAutoresizingMaskIntoConstraints = false
         trashCheckbox.font = NSFont.systemFont(ofSize: 12)
-        deleteButton.bezelStyle = .rounded
+
+        deleteButton.fillColor = Palette.danger
+        deleteButton.titleColor = .white
+        deleteButton.cornerRadius = 10
         deleteButton.target = self
         deleteButton.action = #selector(deleteClicked)
         deleteButton.isEnabled = false
-        deleteButton.translatesAutoresizingMaskIntoConstraints = false
 
         let logCard = makeLogScroll(logView, inset: NSSize(width: 8, height: 8))
+        logEmptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        logCard.addSubview(logEmptyLabel)
+        NSLayoutConstraint.activate([
+            logEmptyLabel.centerXAnchor.constraint(equalTo: logCard.centerXAnchor),
+            logEmptyLabel.centerYAnchor.constraint(equalTo: logCard.centerYAnchor),
+        ])
 
         let headerText = NSStackView(views: [nameLabel, detailLabel, pathLabel])
         headerText.orientation = .vertical
@@ -944,7 +1019,7 @@ final class UninstallTab: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         headerStack.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(searchField)
-        addSubview(leftCard)
+        addSubview(appCard)
         addSubview(headerStack)
         addSubview(statusLabel)
         addSubview(selectAllCheckbox)
@@ -956,11 +1031,12 @@ final class UninstallTab: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             searchField.topAnchor.constraint(equalTo: topAnchor, constant: 16),
             searchField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             searchField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            leftCard.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
-            leftCard.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            leftCard.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            leftCard.heightAnchor.constraint(equalToConstant: 140),
-            headerStack.topAnchor.constraint(equalTo: leftCard.bottomAnchor, constant: 12),
+            searchField.heightAnchor.constraint(equalToConstant: 32),
+            appCard.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 8),
+            appCard.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            appCard.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            appCard.heightAnchor.constraint(equalToConstant: 148),
+            headerStack.topAnchor.constraint(equalTo: appCard.bottomAnchor, constant: 12),
             headerStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             headerStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             iconView.widthAnchor.constraint(equalToConstant: 36),
@@ -984,9 +1060,18 @@ final class UninstallTab: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             deleteButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             deleteButton.centerYAnchor.constraint(equalTo: trashCheckbox.centerYAnchor),
             deleteButton.heightAnchor.constraint(equalToConstant: 36),
-            deleteButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 96),
+            deleteButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 104),
         ])
         clearSelectionUI()
+    }
+
+    private func setSelectionVisuals() {
+        let selected = appTable.selectedRow
+        for row in 0..<filteredApps.count {
+            if let cell = appTable.view(atColumn: 0, row: row, makeIfNecessary: false) as? AppCellView {
+                cell.selectedRow = row == selected
+            }
+        }
     }
 
     private func clearSelectionUI() {
@@ -994,16 +1079,20 @@ final class UninstallTab: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         leftovers = []
         selectedFlags = []
         leftoverTable.reloadData()
-        iconView.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
+        iconView.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 22, weight: .regular))
+        iconView.contentTintColor = Palette.textMuted
         nameLabel.stringValue = "앱 선택"
         detailLabel.stringValue = ""
         pathLabel.stringValue = ""
         statusLabel.stringValue = ""
-        statusLabel.textColor = Palette.textSecondary
         selectAllCheckbox.isEnabled = false
         selectAllCheckbox.state = .off
         deleteButton.isEnabled = false
-        deleteButton.title = "앱 삭제"
+        deleteButton.title = trashCheckbox.state == .on ? "휴지통으로 이동" : "삭제"
+        leftoverEmptyLabel.stringValue = "앱 선택"
+        leftoverEmptyLabel.isHidden = false
+        setSelectionVisuals()
     }
 
     @objc func reloadApps(selecting path: String? = nil) {
@@ -1033,6 +1122,7 @@ final class UninstallTab: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         } else {
             clearSelectionUI()
         }
+        setSelectionVisuals()
     }
 
     @objc private func searchChanged() { applyFilter(selecting: nil) }
@@ -1055,8 +1145,9 @@ final class UninstallTab: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             let app = filteredApps[row]
             cell.iconView.image = NSWorkspace.shared.icon(forFile: app.url.path)
             cell.titleLabel.stringValue = app.name
-            let wrap = app.wrapped ? "arm64 래핑" : app.architecture
-            cell.detailLabel.stringValue = [app.version.isEmpty ? nil : "v\(app.version)", wrap].compactMap { $0 }.joined(separator: " · ")
+            let mode = app.wrapped ? "arm64 래핑" : app.architecture
+            cell.detailLabel.stringValue = [app.version.isEmpty ? nil : "v\(app.version)", mode].compactMap { $0 }.joined(separator: " · ")
+            cell.selectedRow = row == appTable.selectedRow
             return cell
         }
         let id = NSUserInterfaceItemIdentifier("LeftoverCell")
@@ -1068,7 +1159,7 @@ final class UninstallTab: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         cell.checkbox.state = (row < selectedFlags.count && selectedFlags[row]) ? .on : .off
         cell.titleLabel.stringValue = abbreviateHome(item.url.path)
         cell.toolTip = item.url.path
-        cell.detailLabel.stringValue = item.kind + (item.requiresAdmin ? " · 관리자 권한 필요" : "")
+        cell.detailLabel.stringValue = item.kind + (item.requiresAdmin ? " · 관리자 권한" : "")
         cell.sizeLabel.stringValue = formatBytes(item.size)
         cell.onToggle = { [weak self] idx, on in
             guard let self, idx < self.selectedFlags.count else { return }
@@ -1080,6 +1171,7 @@ final class UninstallTab: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
 
     func tableViewSelectionDidChange(_ notification: Notification) {
         guard let tv = notification.object as? NSTableView, tv.tag == 1 else { return }
+        setSelectionVisuals()
         let i = tv.selectedRow
         guard i >= 0, i < filteredApps.count else { clearSelectionUI(); return }
         beginScan(for: filteredApps[i])
@@ -1092,42 +1184,51 @@ final class UninstallTab: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
         selectedFlags = []
         leftoverTable.reloadData()
         iconView.image = NSWorkspace.shared.icon(forFile: app.url.path)
+        iconView.contentTintColor = nil
         nameLabel.stringValue = app.name
-        detailLabel.stringValue = ["v\(app.version)", app.bundleID, app.wrapped ? "arm64 래핑" : app.architecture].filter { !$0.isEmpty && $0 != "v" }.joined(separator: " · ")
-        pathLabel.stringValue = app.url.path
-        statusLabel.stringValue = "찌꺼기를 찾는 중"
+        detailLabel.stringValue = [app.version.isEmpty ? nil : "v\(app.version)", app.wrapped ? "arm64 래핑" : app.architecture].compactMap { $0 }.joined(separator: " · ")
+        pathLabel.stringValue = abbreviateHome(app.url.path)
+        pathLabel.toolTip = app.url.path
+        statusLabel.stringValue = "검사 중"
         statusLabel.textColor = Palette.textSecondary
         selectAllCheckbox.isEnabled = false
         selectAllCheckbox.state = .off
         deleteButton.isEnabled = false
+        leftoverEmptyLabel.stringValue = "검사 중"
+        leftoverEmptyLabel.isHidden = false
         let token = UUID()
         scanToken = token
         DispatchQueue.global(qos: .userInitiated).async {
             let items = self.manager.scanLeftovers(for: app)
-            let appSize = self.manager.sizeOf(app.url)
             DispatchQueue.main.async {
                 guard self.scanToken == token, self.currentApp?.url == app.url else { return }
                 self.leftovers = items
                 self.selectedFlags = Array(repeating: true, count: items.count)
                 self.leftoverTable.reloadData()
                 let total = items.reduce(Int64(0)) { $0 + $1.size }
-                self.detailLabel.stringValue = ["v\(app.version)", app.bundleID, app.wrapped ? "arm64 래핑" : app.architecture, "앱 \(formatBytes(appSize))"].filter { !$0.isEmpty && $0 != "v" }.joined(separator: " · ")
-                self.statusLabel.stringValue = items.isEmpty ? "찌꺼기가 없습니다. 앱만 삭제합니다." : "찌꺼기 \(items.count)개 · \(formatBytes(total)) · 앱 \(formatBytes(appSize))"
+                self.statusLabel.stringValue = items.isEmpty ? "연결 파일 없음" : "연결 파일 \(items.count)개 · \(formatBytes(total))"
+                self.leftoverEmptyLabel.stringValue = "연결 파일 없음"
+                self.leftoverEmptyLabel.isHidden = !items.isEmpty
                 self.selectAllCheckbox.isEnabled = !items.isEmpty
                 self.selectAllCheckbox.state = items.isEmpty ? .off : .on
-                self.deleteButton.isEnabled = true
+                self.working = false
                 self.updateSelectionSummary()
             }
         }
     }
 
     private func updateSelectionSummary() {
-        guard currentApp != nil else { return }
+        guard let _ = currentApp else { return }
         let chosen = zip(leftovers, selectedFlags).filter { $0.1 }.map { $0.0 }
         let allOn = !selectedFlags.isEmpty && selectedFlags.allSatisfy { $0 }
         let noneOn = selectedFlags.allSatisfy { !$0 }
         selectAllCheckbox.state = allOn ? .on : (noneOn ? .off : .mixed)
-        deleteButton.title = chosen.isEmpty ? "앱 삭제" : "앱과 \(chosen.count)개 항목 삭제"
+        let trash = trashCheckbox.state == .on
+        if chosen.isEmpty {
+            deleteButton.title = trash ? "휴지통으로 이동" : "삭제"
+        } else {
+            deleteButton.title = "\(chosen.count)개 \(trash ? "이동" : "삭제")"
+        }
         deleteButton.isEnabled = !working
     }
 
@@ -1143,25 +1244,22 @@ final class UninstallTab: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
     @objc private func deleteClicked() {
         guard let app = currentApp, !working else { return }
         let chosen = zip(leftovers, selectedFlags).filter { $0.1 }.map { $0.0 }
-        let appSize = manager.sizeOf(app.url)
-        let total = chosen.reduce(Int64(0)) { $0 + $1.size } + appSize
         let trash = trashCheckbox.state == .on
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "\(app.name) 삭제"
-        alert.informativeText = "앱과 선택한 항목 \(chosen.count)개 · \(formatBytes(total))\n" +
-            (trash ? "휴지통으로 이동합니다. 휴지통에서 되돌릴 수 있습니다." : "영구 삭제합니다. 되돌릴 수 없습니다.") +
-            "\n실행 중이면 먼저 종료합니다."
+        alert.informativeText = "앱과 선택한 항목 \(chosen.count)개를 " + (trash ? "휴지통으로 이동합니다." : "영구 삭제합니다.")
         alert.addButton(withTitle: trash ? "휴지통으로 이동" : "영구 삭제")
         alert.addButton(withTitle: "취소")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         working = true
         deleteButton.isEnabled = false
         selectAllCheckbox.isEnabled = false
-        statusLabel.stringValue = "제거 중"
+        statusLabel.stringValue = "삭제 중"
         statusLabel.textColor = Palette.textSecondary
         logView.string = ""
-        appendLog("\(app.name) 제거 시작")
+        logEmptyLabel.isHidden = true
+        appendLog("\(app.name) 삭제")
         let manager = self.manager
         DispatchQueue.global(qos: .userInitiated).async {
             let result = manager.uninstall(app: app, leftovers: chosen, moveToTrash: trash, logger: { line in
@@ -1170,22 +1268,20 @@ final class UninstallTab: NSView, NSTableViewDataSource, NSTableViewDelegate, NS
             DispatchQueue.main.async {
                 self.working = false
                 let done = result.removed.count + result.trashed.count
-                self.appendLog("처리 \(done)개, 실패 \(result.failed.count)개")
+                self.appendLog("처리 \(done)개 · 실패 \(result.failed.count)개")
                 self.onDataChanged?()
+                let failed = result.failed.count
+                let message = trash ? "\(done)개 이동 · \(failed)개 실패" : "\(done)개 삭제 · \(failed)개 실패"
                 self.clearSelectionUI()
-                if result.failed.isEmpty {
-                    self.statusLabel.stringValue = trash ? "\(done)개 항목을 휴지통으로 이동했습니다." : "\(done)개 항목을 삭제했습니다."
-                    self.statusLabel.textColor = Palette.good
-                } else {
-                    self.statusLabel.stringValue = "일부 항목을 처리하지 못했습니다. \(done)개 처리, \(result.failed.count)개 실패."
-                    self.statusLabel.textColor = Palette.warn
-                }
+                self.statusLabel.stringValue = message
+                self.statusLabel.textColor = failed == 0 ? Palette.good : Palette.warn
                 self.reloadApps()
             }
         }
     }
 
     private func appendLog(_ line: String) {
+        logEmptyLabel.isHidden = true
         if let storage = logView.textStorage {
             storage.append(NSAttributedString(string: line + "\n", attributes: [
                 .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular),
