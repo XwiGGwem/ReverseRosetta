@@ -401,6 +401,7 @@ type FnDefaultDiagOpts = unsafe extern "C" fn() -> u32;
 type FnCursorString = unsafe extern "C" fn(CXCursor) -> CXString;
 type FnCursorType = unsafe extern "C" fn(CXCursor) -> CXType;
 type FnCursorAvail = unsafe extern "C" fn(CXCursor) -> i32;
+type FnCursorU32 = unsafe extern "C" fn(CXCursor) -> u32;
 type FnCursorExtent = unsafe extern "C" fn(CXCursor) -> CXSourceRange;
 type FnTypeString = unsafe extern "C" fn(CXType) -> CXString;
 type FnTypeToType = unsafe extern "C" fn(CXType) -> CXType;
@@ -436,6 +437,7 @@ struct ClangLib {
     cursor_type: FnCursorType,
     cursor_result_type: FnCursorType,
     cursor_availability: FnCursorAvail,
+    cursor_is_inlined: FnCursorU32,
     cursor_mangling: FnCursorString,
     cursor_extent: FnCursorExtent,
     type_spelling: FnTypeString,
@@ -544,6 +546,7 @@ fn clang() -> &'static ClangLib {
             cursor_type: sym(dl, "clang_getCursorType"),
             cursor_result_type: sym(dl, "clang_getCursorResultType"),
             cursor_availability: sym(dl, "clang_getCursorAvailability"),
+            cursor_is_inlined: sym(dl, "clang_Cursor_isFunctionInlined"),
             cursor_mangling: sym(dl, "clang_Cursor_getMangling"),
             cursor_extent: sym(dl, "clang_getCursorExtent"),
             type_spelling: sym(dl, "clang_getTypeSpelling"),
@@ -965,7 +968,14 @@ pub fn unavailable_names(sdk: &str, headers: &[String]) -> HashSet<String> {
             todo.extend(children(c));
         } else if c.kind == 8 || c.kind == 9 {
             let avail = unsafe { (lib.cursor_availability)(c) };
-            if avail == 2 || (c.kind == 8 && is_cpp_linkage(c)) {
+            // C++ inline functions from C headers such as ctype.h (isspace, tolower, ...)
+            // get a C++ mangled name in an Objective-C++ parse, but taking their address
+            // emits a local weak definition in host.cpp, so they are callable without any
+            // C symbol. Only remove non-inline C++ declarations, which have no host body.
+            let cpp_no_body = c.kind == 8
+                && is_cpp_linkage(c)
+                && unsafe { (lib.cursor_is_inlined)(c) } == 0;
+            if avail == 2 || cpp_no_body {
                 out.insert(spelling(c));
             }
         }

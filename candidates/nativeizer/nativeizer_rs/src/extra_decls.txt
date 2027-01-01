@@ -18,7 +18,7 @@ char* __strncpy_chk(char*, const char*, size_t, size_t); char* __stpncpy_chk(cha
 char* __strncat_chk(char*, const char*, size_t, size_t); size_t __strlcpy_chk(char*, const char*, size_t, size_t);
 size_t __strlcat_chk(char*, const char*, size_t, size_t);
 void* voucher_adopt(void*); bool _availability_version_check(uint32_t, const void*);
-int CGSMainConnectionID(void); int CGSSetWindowBackgroundBlurRadius(int, int, int);
+int CGSMainConnectionID(void); unsigned int CGSCurrentCursorSeed(void); unsigned int SLSCurrentCursorSeed(void); int CGSSetWindowBackgroundBlurRadius(int, int, int);
 int TCCAccessPreflight(const void*, const void*); void TCCAccessRequest(const void*, const void*, void (^)(unsigned char));
 bool MRMediaRemoteSendCommand(uint32_t, const void*); int csr_check(int);
 int _AXUIElementGetWindow(void*, uint32_t*); void* _AXUIElementCreateWithRemoteToken(void*); int _AXUIElementGetActualPid(void*, int*); }
