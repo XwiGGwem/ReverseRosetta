@@ -1,24 +1,25 @@
 #!/bin/bash
 # Builds:
-#   dist/Apple Silicon Installer.app   drag-and-drop arm64 app installer
-#   dist/Reverse Rosetta Installer.app one-click setup app (payload: Rebar.zip + AppleSiliconInstaller.zip + engine + arm64 self-test)
-#   dist/ReverseRosetta.dmg            final one-click DMG (Reverse Rosetta Installer.app + Applications symlink)
+#   dist/Reverse Rosetta.app             drag-and-drop arm64 app installer
+#   dist/Reverse Rosetta Manager.app one-click setup app (payload: Rebar.zip + ReverseRosetta.zip + engine + arm64 self-test)
+#   dist/ReverseRosetta.dmg            final one-click DMG (Reverse Rosetta Manager.app + Applications symlink)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SRC=$ROOT/installer
 OUT=$ROOT/build/installer
 DIST=$ROOT/dist
 SDK=$(xcrun --show-sdk-path)
-APPNAME="Apple Silicon Installer"
+APPNAME="Reverse Rosetta"
 EXE=Arm64Installer
 APP="$OUT/$APPNAME.app"
-OC_NAME="Reverse Rosetta Installer"
-OC_EXE="ReverseRosettaInstaller"
+OC_NAME="Reverse Rosetta Manager"
+OC_EXE="ReverseRosettaManager"
 OC_APP="$OUT/$OC_NAME.app"
 DMG="$DIST/ReverseRosetta.dmg"
 
 [ -x "$DIST/rebar" ] || { echo "missing $DIST/rebar; run ./setup.sh first"; exit 1; }
 [ -d "$DIST/Rebar.app" ] || { echo "missing $DIST/Rebar.app; run ./setup.sh first"; exit 1; }
+rm -rf "$DIST/Apple Silicon Installer.app" "$DIST/Reverse Rosetta Installer.app"
 rm -rf "$OUT"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/engine/tools" "$OC_APP/Contents/MacOS" "$OC_APP/Contents/Resources/payload/engine/tools" "$OC_APP/Contents/Resources/selftest" "$OUT/icon.iconset" "$DIST"
 
@@ -31,13 +32,13 @@ else
     echo "    icon skipped ($(tail -1 "$OUT/icon.err"))"
 fi
 
-echo "==> compiling Apple Silicon Installer (x86_64, macOS 13+)"
+echo "==> compiling Reverse Rosetta (x86_64, macOS 13+)"
 swiftc -O -swift-version 5 -target x86_64-apple-macos13.0 "$SRC/Sources/InstallerCore.swift" "$SRC/Sources/ManagerCore.swift" "$SRC/Sources/App.swift" "$SRC/Sources/main.swift" \
     -o "$APP/Contents/MacOS/$EXE" -framework AppKit -framework UniformTypeIdentifiers
 cp "$SRC/Info.plist" "$APP/Contents/Info.plist"
 [ -f "$OUT/AppIcon.icns" ] && cp "$OUT/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 
-echo "==> bundling nativeizer backend into Apple Silicon Installer"
+echo "==> bundling nativeizer backend into Reverse Rosetta"
 NZ_SRC="$ROOT/candidates/nativeizer"
 NZ_BIN="$NZ_SRC/nativeizer_rs/target/release/nativeizer"
 NZ_DST="$APP/Contents/Resources/nativeizer"
@@ -49,7 +50,8 @@ if ! ls "$NZ_SRC/guestrt/lib/"*.dylib >/dev/null 2>&1; then
 fi
 CAP="${GDYLD_LIBCAPSTONE:-}"
 if [ -z "$CAP" ]; then
-    for p in "$NZ_SRC"/sbtenv/lib/python*/site-packages/capstone/lib/libcapstone.dylib \
+    for p in "$NZ_SRC/vendor/libcapstone.dylib" \
+             "$NZ_SRC"/sbtenv/lib/python*/site-packages/capstone/lib/libcapstone.dylib \
              /usr/local/lib/libcapstone.dylib /opt/homebrew/lib/libcapstone.dylib \
              /usr/local/opt/capstone/lib/libcapstone.dylib /opt/homebrew/opt/capstone/lib/libcapstone.dylib; do
         [ -f "$p" ] && CAP="$p" && break
@@ -83,7 +85,7 @@ for f in "$NZ_DST/nativeizer" "$NZ_DST/lib/libcapstone.dylib" "$NZ_DST/lib/libcl
     codesign --force -s - "$f" >/dev/null 2>&1 || true
 done
 
-echo "==> bundling rebar engine into Apple Silicon Installer"
+echo "==> bundling rebar engine into Reverse Rosetta"
 cp "$DIST/rebar" "$DIST/rebar-ios" "$DIST/librebar_exec.dylib" "$DIST/librebar_sec.dylib" "$APP/Contents/Resources/engine/"
 cp "$DIST/tools/rebar-wrap" "$DIST/tools/rebar_wrap_shim" "$APP/Contents/Resources/engine/tools/"
 chmod 755 "$APP/Contents/MacOS/$EXE" "$APP/Contents/Resources/engine/rebar" "$APP/Contents/Resources/engine/rebar-ios" \
@@ -95,7 +97,7 @@ echo "==> staging dist/$APPNAME.app"
 rm -rf "$DIST/$APPNAME.app"
 ditto "$APP" "$DIST/$APPNAME.app"
 
-echo "==> compiling Reverse Rosetta Installer (one-click, x86_64, macOS 13+)"
+echo "==> compiling Reverse Rosetta Manager (one-click, x86_64, macOS 13+)"
 swiftc -O -swift-version 5 -target x86_64-apple-macos13.0 "$SRC/oneclick/main.swift" \
     -o "$OC_APP/Contents/MacOS/$OC_EXE" -framework AppKit
 cp "$SRC/oneclick/Info.plist" "$OC_APP/Contents/Info.plist"
@@ -103,7 +105,7 @@ cp "$SRC/oneclick/Info.plist" "$OC_APP/Contents/Info.plist"
 
 echo "==> packing one-click payload"
 # Apps travel as zips so LaunchServices/Spotlight do not register copies nested inside the installer bundle.
-ditto -c -k --sequesterRsrc --keepParent "$DIST/$APPNAME.app" "$OC_APP/Contents/Resources/payload/AppleSiliconInstaller.zip"
+ditto -c -k --sequesterRsrc --keepParent "$DIST/$APPNAME.app" "$OC_APP/Contents/Resources/payload/ReverseRosetta.zip"
 ditto -c -k --sequesterRsrc --keepParent "$DIST/Rebar.app" "$OC_APP/Contents/Resources/payload/Rebar.zip"
 cp "$DIST/rebar" "$DIST/rebar-ios" "$DIST/librebar_exec.dylib" "$DIST/librebar_sec.dylib" "$OC_APP/Contents/Resources/payload/engine/"
 cp "$DIST/tools/rebar-wrap" "$DIST/tools/rebar_wrap_shim" "$DIST/tools/rebrew.py" "$DIST/tools/ipa.py" "$DIST/tools/rebar-wrapped-run" \

@@ -1,14 +1,14 @@
 #!/bin/bash
-# Build rebar (the reverse-Rosetta engine) from source and stage a self-contained dist/.
-# Usage: ./setup.sh            (uses candidates/rosetta2, cloning it if missing)
+# Build rebar (the reverse-Rosetta engine) from the vendored patched source and stage a self-contained dist/.
+# Usage: ./setup.sh            (uses ./rebar; REBAR_SRC overrides for development)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")" && pwd)
-SRC=${REBAR_SRC:-$ROOT/candidates/rosetta2}
+SRC=${REBAR_SRC:-$ROOT/rebar}
 OUT=$ROOT/dist
 
 if [ ! -f "$SRC/rebar.c" ]; then
-    mkdir -p "$(dirname "$SRC")"
-    git clone --depth 1 https://github.com/OverlordDev/rebar "$SRC"
+    echo "ERROR: missing vendored rebar source: $SRC/rebar.c" >&2
+    exit 1
 fi
 
 echo "==> building rebar"
@@ -41,17 +41,17 @@ sh "$ROOT/installer/build.sh" >/dev/null
 echo "==> verifying engine identity across all bundles"
 REF=$(shasum -a 256 "$OUT/rebar" | awk '{print $1}')
 for f in "$SRC/rebar" "$OUT/rebar" \
-         "$OUT/Apple Silicon Installer.app/Contents/Resources/engine/rebar" \
-         "$OUT/Reverse Rosetta Installer.app/Contents/Resources/payload/engine/rebar"; do
+         "$OUT/Reverse Rosetta.app/Contents/Resources/engine/rebar" \
+         "$OUT/Reverse Rosetta Manager.app/Contents/Resources/payload/engine/rebar"; do
     [ -f "$f" ] || { echo "missing engine: $f"; exit 1; }
     H=$(shasum -a 256 "$f" | awk '{print $1}')
     [ "$H" = "$REF" ] || { echo "engine hash mismatch: $f ($H != $REF)"; exit 1; }
 done
-codesign --verify "$OUT/Apple Silicon Installer.app" || exit 1
-codesign --verify "$OUT/Reverse Rosetta Installer.app" || exit 1
+codesign --verify "$OUT/Reverse Rosetta.app" || exit 1
+codesign --verify "$OUT/Reverse Rosetta Manager.app" || exit 1
 
 echo "built: $OUT/rebar"
 echo "       $OUT/Rebar.app"
-echo "       $OUT/Apple Silicon Installer.app"
+echo "       $OUT/Reverse Rosetta.app"
 echo "       $OUT/ReverseRosetta.dmg"
-file "$OUT/rebar" "$OUT/Rebar.app/Contents/MacOS/RebarLauncher" "$OUT/Apple Silicon Installer.app/Contents/MacOS/Arm64Installer"
+file "$OUT/rebar" "$OUT/Rebar.app/Contents/MacOS/RebarLauncher" "$OUT/Reverse Rosetta.app/Contents/MacOS/Arm64Installer"
